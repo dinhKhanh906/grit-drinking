@@ -1,6 +1,9 @@
 // Cloudflare Worker: handles /api/*, static SPA is served by Workers Assets (see wrangler.jsonc)
 const ADMIN_PASSWORD = "grit321";
 
+const validHeadcount = (n: unknown) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 1000;
+const HEADCOUNT_ERROR = "Số người dự kiến phải là số nguyên từ 1 đến 1000";
+
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 
 async function handle(req: Request, env: Env, path: string): Promise<Response> {
@@ -16,9 +19,7 @@ async function handle(req: Request, env: Env, path: string): Promise<Response> {
   if (path === "/api/sessions" && method === "POST") {
     const { title, location, description, discord_webhook, proposed_dates, expected_count = null } = body;
     if (!title?.trim() || !location?.trim()) return json({ error: "Thiếu tên kèo hoặc địa điểm" }, 400);
-    if (expected_count !== null && (!Number.isInteger(expected_count) || expected_count < 1 || expected_count > 1000)) {
-      return json({ error: "Số người dự kiến phải là số nguyên từ 1 đến 1000" }, 400);
-    }
+    if (expected_count !== null && !validHeadcount(expected_count)) return json({ error: HEADCOUNT_ERROR }, 400);
     const session = await db
       .prepare("INSERT INTO sessions (title, location, description, discord_webhook, expected_count) VALUES (?, ?, ?, ?, ?) RETURNING id")
       .bind(title, location, description || null, discord_webhook || null, expected_count)
@@ -128,6 +129,29 @@ async function handle(req: Request, env: Env, path: string): Promise<Response> {
         .bind(name, proposed_date_id)
         .run();
       return json({ success: true });
+    }
+
+    case "expected-count": {
+      if (!validHeadcount(body.expected_count)) return json({ error: HEADCOUNT_ERROR }, 400);
+      const result = await db.prepare("UPDATE sessions SET expected_count = ? WHERE id = ?").bind(body.expected_count, id).run();
+      if (!result.meta.changes) return json({ error: "Not found" }, 404);
+      return json({ success: true });
+    }
+
+    case "update": {
+      const { expected_count = null, password } = body;
+      if (password !== ADMIN_PASSWORD) return json({ error: "Sai mật khẩu" }, 401);
+      const title = String(body.title ?? "").trim();
+      const location = String(body.location ?? "").trim();
+      const description = String(body.description ?? "").trim() || null;
+      if (!title || !location) return json({ error: "Thiếu tên kèo hoặc địa điểm" }, 400);
+      if (expected_count !== null && !validHeadcount(expected_count)) return json({ error: HEADCOUNT_ERROR }, 400);
+      const session = await db
+        .prepare("UPDATE sessions SET title = ?, location = ?, description = ?, expected_count = ? WHERE id = ? RETURNING title, location, description, expected_count")
+        .bind(title, location, description, expected_count, id)
+        .first();
+      if (!session) return json({ error: "Not found" }, 404);
+      return json(session);
     }
 
     case "confirm": {

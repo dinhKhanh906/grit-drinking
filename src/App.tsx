@@ -13,7 +13,8 @@ import {
   ChevronRight,
   ChevronLeft,
   MessageSquare,
-  Trash2
+  Trash2,
+  Pencil
 } from 'lucide-react';
 
 interface Participant {
@@ -99,6 +100,11 @@ export default function App() {
   const [loadingSessionId, setLoadingSessionId] = useState<number | null>(null);
   const [currentCalendarDate, setCurrentCalendarDate] = useState(new Date());
   const [voteType, setVoteType] = useState<'free' | 'busy'>('free');
+  // Draft of the headcount being edited; null when not editing
+  const [headcountDraft, setHeadcountDraft] = useState<string | null>(null);
+  // Draft of the session info being edited; null when the edit modal is closed
+  const [editDraft, setEditDraft] = useState<{ id: number; title: string; location: string; description: string; expected_count: string; password: string } | null>(null);
+  const [editError, setEditError] = useState('');
   const [nameError, setNameError] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
@@ -162,6 +168,7 @@ export default function App() {
         setCurrentCalendarDate(new Date(first.date + 'T00:00:00'));
       }
       setSelectedSession(data);
+      setHeadcountDraft(null);
       setSelectedVotes([]);
     } catch (err) {
       console.error(err);
@@ -314,6 +321,61 @@ export default function App() {
     } catch (err) {
       setSelectedSession(originalSession);
       alert("Lỗi kết nối");
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handleSaveHeadcount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedSession) return;
+
+    setIsProcessing(true);
+    try {
+      const res = await fetch(`/api/sessions/${selectedSession.id}/expected-count`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expected_count: Number(headcountDraft) })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Không thể lưu');
+      setSelectedSession(prev => prev && prev.id === selectedSession.id ? { ...prev, expected_count: Number(headcountDraft) } : prev);
+      setHeadcountDraft(null);
+    } catch (err: any) {
+      alert('Lỗi khi lưu số người dự kiến: ' + err.message);
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const openEdit = () => {
+    if (!selectedSession) return;
+    const { id, title, location, description, expected_count } = selectedSession;
+    setEditError('');
+    setEditDraft({ id, title, location, description: description || '', expected_count: expected_count ? String(expected_count) : '', password: '' });
+  };
+
+  const handleUpdateSession = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editDraft) return;
+    const { id, ...fields } = editDraft;
+
+    setIsProcessing(true);
+    setEditError('');
+    try {
+      const res = await fetch(`/api/sessions/${id}/update`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...fields, expected_count: fields.expected_count ? Number(fields.expected_count) : null })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Không thể lưu');
+      setSelectedSession(prev => prev && prev.id === id ? { ...prev, ...data } : prev);
+      setSessions(prev => prev.map(s => s.id === id ? { ...s, ...data } : s));
+      setHeadcountDraft(null);
+      setEditDraft(null);
+    } catch (err: any) {
+      setEditError(err.message);
     } finally {
       setIsProcessing(false);
     }
@@ -685,10 +747,36 @@ export default function App() {
                         <span className="flex items-center gap-2 bg-black/5 text-black/60 px-4 py-1.5 rounded-full text-sm font-semibold">
                           <MapPin size={16} /> {selectedSession.location}
                         </span>
-                        {!!expectedCount && (
-                          <span className="flex items-center gap-2 bg-black/5 text-black/60 px-4 py-1.5 rounded-full text-sm font-semibold">
-                            <Users size={16} /> Dự kiến {expectedCount} người
-                          </span>
+                        {headcountDraft !== null ? (
+                          <form onSubmit={handleSaveHeadcount} className="flex items-center gap-2 bg-black/5 pl-4 pr-1.5 py-1 rounded-full text-sm font-semibold">
+                            <Users size={16} className="text-black/60" />
+                            <input
+                              autoFocus
+                              required
+                              type="number"
+                              inputMode="numeric"
+                              min={1}
+                              max={1000}
+                              step={1}
+                              aria-label="Số người dự kiến"
+                              placeholder="Số người"
+                              value={headcountDraft}
+                              onChange={(e) => setHeadcountDraft(e.target.value)}
+                              onKeyDown={(e) => e.key === 'Escape' && setHeadcountDraft(null)}
+                              className="w-24 px-3 py-1 bg-white rounded-full border border-black/10 focus:border-[#F27D26] outline-none"
+                            />
+                            <button type="submit" disabled={isProcessing} className="px-3 py-1 bg-[#1A1A1A] text-white rounded-full font-bold disabled:opacity-50">Lưu</button>
+                            <button type="button" onClick={() => setHeadcountDraft(null)} className="px-2 py-1 text-black/50 hover:text-black">Hủy</button>
+                          </form>
+                        ) : (
+                          <button
+                            onClick={() => setHeadcountDraft(expectedCount ? String(expectedCount) : '')}
+                            title="Bấm để sửa số người dự kiến"
+                            className={`flex items-center gap-2 px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${expectedCount ? 'bg-black/5 text-black/60 hover:bg-black/10' : 'border border-dashed border-[#F27D26] text-orange-600 hover:bg-orange-50'}`}
+                          >
+                            <Users size={16} /> {expectedCount ? `Dự kiến ${expectedCount} người` : 'Nhập số người dự kiến'}
+                            {!!expectedCount && <Pencil size={12} />}
+                          </button>
                         )}
                       </div>
                     </div>
@@ -707,6 +795,14 @@ export default function App() {
                           Chốt kèo
                         </button>
                       )}
+                      <button
+                        onClick={openEdit}
+                        className="p-3 sm:p-4 bg-black/5 text-black/60 rounded-2xl hover:bg-black/10 transition-colors shadow-sm"
+                        title="Sửa thông tin kèo"
+                        aria-label="Sửa thông tin kèo"
+                      >
+                        <Pencil size={22} />
+                      </button>
                       <button 
                         onClick={() => setIsDeleting(true)}
                         className="p-3 sm:p-4 bg-red-50 text-red-500 rounded-2xl hover:bg-red-100 transition-colors shadow-sm"
@@ -948,6 +1044,108 @@ export default function App() {
                   >
                     {isProcessing && <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />}
                     {isProcessing ? 'Đang tạo...' : 'Tạo kèo & Vote!'}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+
+        {editDraft && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setEditDraft(null)}
+              className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.9, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.9, y: 20 }}
+              className="relative bg-white w-full max-w-lg rounded-[32px] p-6 sm:p-10 shadow-2xl max-h-[90vh] overflow-y-auto"
+            >
+              <h2 className="text-2xl sm:text-3xl font-serif font-bold mb-6 sm:mb-8">Sửa kèo</h2>
+              <form onSubmit={handleUpdateSession} className="space-y-6">
+                <div>
+                  <label htmlFor="edit-title" className="block text-xs font-bold uppercase tracking-widest text-black/40 mb-2">Tên kèo</label>
+                  <input
+                    id="edit-title"
+                    required
+                    type="text"
+                    value={editDraft.title}
+                    onChange={(e) => setEditDraft({ ...editDraft, title: e.target.value })}
+                    className="w-full px-6 py-4 bg-black/5 rounded-2xl border border-transparent focus:border-black/10 focus:bg-white outline-none transition-all"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="edit-location" className="block text-xs font-bold uppercase tracking-widest text-black/40 mb-2">Địa điểm</label>
+                  <input
+                    id="edit-location"
+                    required
+                    type="text"
+                    value={editDraft.location}
+                    onChange={(e) => setEditDraft({ ...editDraft, location: e.target.value })}
+                    className="w-full px-6 py-4 bg-black/5 rounded-2xl border border-transparent focus:border-black/10 focus:bg-white outline-none transition-all"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="edit-expected_count" className="block text-xs font-bold uppercase tracking-widest text-black/40 mb-2">Số người dự kiến</label>
+                  <input
+                    id="edit-expected_count"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={1000}
+                    step={1}
+                    value={editDraft.expected_count}
+                    onChange={(e) => setEditDraft({ ...editDraft, expected_count: e.target.value })}
+                    className="w-full px-6 py-4 bg-black/5 rounded-2xl border border-transparent focus:border-black/10 focus:bg-white outline-none transition-all"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="edit-description" className="block text-xs font-bold uppercase tracking-widest text-black/40 mb-2">Ghi chú (Tùy chọn)</label>
+                  <textarea
+                    id="edit-description"
+                    value={editDraft.description}
+                    onChange={(e) => setEditDraft({ ...editDraft, description: e.target.value })}
+                    className="w-full px-6 py-4 bg-black/5 rounded-2xl border border-transparent focus:border-black/10 focus:bg-white outline-none transition-all h-24 resize-none"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="edit-password" className="block text-xs font-bold uppercase tracking-widest text-black/40 mb-2">Mật khẩu xác nhận</label>
+                  <input
+                    id="edit-password"
+                    required
+                    type="password"
+                    value={editDraft.password}
+                    onChange={(e) => setEditDraft({ ...editDraft, password: e.target.value })}
+                    className="w-full px-6 py-4 bg-black/5 rounded-2xl border border-transparent focus:border-black/10 focus:bg-white outline-none transition-all"
+                  />
+                </div>
+
+                {editError && <p role="alert" className="text-sm font-bold text-red-500">⚠ {editError}</p>}
+
+                <div className="pt-4 flex gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setEditDraft(null)}
+                    className="flex-1 px-8 py-4 bg-black/5 text-black font-bold rounded-2xl hover:bg-black/10 transition-all"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isProcessing}
+                    className="flex-[2] px-8 py-4 bg-[#1A1A1A] text-white font-bold rounded-2xl hover:bg-black disabled:opacity-50 transition-all shadow-xl flex items-center justify-center gap-2"
+                  >
+                    {isProcessing && <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />}
+                    {isProcessing ? 'Đang lưu...' : 'Lưu thay đổi'}
                   </button>
                 </div>
               </form>
